@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Qwen2.5-1.5B · 极简前端</title>
+<style>
+  :root{
+    --bg:#f4f4f6; --card:#ffffff; --fg:#1d1d1f; --muted:#8a8a8f;
+    --line:#ececf0; --accent:#3b5bdb; --user:#e9efff; --assistant:#f4f4f7;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--fg);
+    font:15px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+    display:flex; justify-content:center; align-items:flex-start;
+    padding:28px 16px;
+  }
+  .app{
+    width:min(760px,100%); background:var(--card); border-radius:18px;
+    box-shadow:0 10px 40px rgba(0,0,0,.07); display:flex; flex-direction:column;
+    overflow:hidden;
+  }
+  header{padding:20px 24px 0; display:flex; align-items:baseline; gap:10px}
+  header h1{font-size:17px; font-weight:650; margin:0}
+  header .sub{font-size:12px; color:var(--muted)}
+  .tabs{display:flex; gap:4px; padding:14px 20px 0; border-bottom:1px solid var(--line)}
+  .tab{
+    appearance:none; border:0; background:none; font:inherit; font-size:14px;
+    color:var(--muted); padding:8px 14px; cursor:pointer; border-bottom:2px solid transparent;
+    margin-bottom:-1px;
+  }
+  .tab.active{color:var(--fg); font-weight:600; border-color:var(--fg)}
+  .panel{display:none; padding:16px 20px 20px; flex-direction:column; gap:12px}
+  .panel.active{display:flex}
+  #chat{
+    height:52vh; min-height:280px; overflow-y:auto; display:flex;
+    flex-direction:column; gap:10px; padding:4px 2px; scroll-behavior:smooth;
+  }
+  .msg{max-width:82%; padding:9px 13px; border-radius:14px; white-space:pre-wrap;
+       word-break:break-word; font-size:14.5px}
+  .msg.user{align-self:flex-end; background:var(--user); border-bottom-right-radius:4px}
+  .msg.bot{align-self:flex-start; background:var(--assistant); border-bottom-left-radius:4px}
+  .msg.bot.pending::after{content:"▌"; color:var(--accent); animation:blink 1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .hint{font-size:12px; color:var(--muted); padding:0 2px}
+  .composer{display:flex; gap:10px; align-items:flex-end; border-top:1px solid var(--line); padding-top:12px}
+  textarea{
+    flex:1; resize:none; border:1px solid var(--line); background:#fafafb; color:var(--fg);
+    border-radius:12px; padding:10px 12px; font:inherit; font-size:14.5px; line-height:1.5;
+    outline:none; min-height:46px; max-height:120px;
+  }
+  textarea:focus{border-color:#c9d3f5; background:#fff}
+  button.primary{
+    appearance:none; border:0; background:var(--accent); color:#fff; font:inherit; font-size:14px;
+    padding:10px 18px; border-radius:12px; cursor:pointer; min-height:46px;
+  }
+  button.primary:disabled{opacity:.5; cursor:default}
+  button.ghost{
+    appearance:none; border:1px solid var(--line); background:#fff; color:var(--muted);
+    font:inherit; font-size:13px; padding:6px 12px; border-radius:10px; cursor:pointer;
+  }
+  .toolbar{display:flex; justify-content:space-between; align-items:center}
+  .row{display:flex; gap:10px; align-items:flex-end}
+  .result{min-height:46px; display:flex; align-items:center; gap:10px; font-size:14px}
+  .chip{padding:4px 14px; border-radius:999px; font-weight:600; font-size:14px}
+  .chip.正面{background:#e6f6ec; color:#1a7f43}
+  .chip.负面{background:#fdeaea; color:#c0392b}
+  .chip.中立{background:#efefF2; color:#5a5a63}
+  .chip.未识别{background:#fff4e0; color:#9a6b00}
+  .raw{color:var(--muted); font-size:12px}
+  .empty{color:var(--muted); font-size:13.5px; text-align:center; margin:auto}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Qwen2.5-1.5B</h1>
+    <span class="sub">本地极简前端 · 流式对话</span>
+  </header>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="chat">对话</button>
+    <button class="tab" data-tab="cls">情感分类</button>
+  </div>
+
+  <!-- 对话 -->
+  <section class="panel active" id="panel-chat">
+    <div id="chat"><div class="empty">输入问题，开始对话 →</div></div>
+    <div class="toolbar">
+      <span class="hint">Enter 发送 · Shift+Enter 换行</span>
+      <button class="ghost" id="clear">清空对话</button>
+    </div>
+    <div class="composer">
+      <textarea id="input" placeholder="输入问题…" rows="2"></textarea>
+      <button class="primary" id="send">发送</button>
+    </div>
+  </section>
+
+  <!-- 情感分类 -->
+  <section class="panel" id="panel-cls">
+    <textarea id="cls-input" rows="4" placeholder="粘贴一段电影评价…"></textarea>
+    <div class="row">
+      <button class="primary" id="cls-btn">判断情感</button>
+      <span class="result" id="cls-result"></span>
+    </div>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const chat = $('chat'), input = $('input'), sendBtn = $('send');
+let history = [], busy = false;
+
+function bubble(role, text) {
+  const empty = chat.querySelector('.empty');
+  if (empty) empty.remove();
+  const d = document.createElement('div');
+  d.className = 'msg ' + (role === 'user' ? 'user' : 'bot');
+  d.textContent = text;
+  chat.appendChild(d);
+  chat.scrollTop = chat.scrollHeight;
+  return d;
+}
+
+async function send() {
+  const text = input.value.trim();
+  if (!text || busy) return;
+  busy = true;
+  sendBtn.disabled = true;
+
+  history.push({ role: 'user', content: text });
+  bubble('user', text);
+  input.value = '';
+  input.style.height = '';
+
+  const bot = bubble('assistant', '');
+  bot.textContent = '…';
+  bot.classList.add('pending');
+
+  let acc = '';
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: history, max_new_tokens: 512, temperature: 0.7 }),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const parts = buf.split('\n\n');
+      buf = parts.pop();
+      for (const p of parts) {
+        const line = p.trim();
+        if (!line.startsWith('data: ')) continue;
+        const data = line.slice(6);
+        if (data === '[DONE]') continue;
+        try { acc += JSON.parse(data).t || ''; } catch (e) {}
+      }
+      bot.classList.remove('pending');
+      bot.textContent = acc;
+      chat.scrollTop = chat.scrollHeight;
+    }
+  } catch (e) {
+    bot.classList.remove('pending');
+    bot.textContent = '请求失败：' + e.message + '（看后端控制台）';
+  } finally {
+    bot.classList.remove('pending');
+    if (!acc) bot.textContent = bot.textContent === '…' ? '（无输出）' : bot.textContent;
+    if (acc) history.push({ role: 'assistant', content: acc });
+    busy = false;
+    sendBtn.disabled = false;
+    input.focus();
+  }
+}
+
+sendBtn.onclick = send;
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+input.addEventListener('input', () => {
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+});
+$('clear').onclick = () => {
+  history = [];
+  chat.innerHTML = '<div class="empty">输入问题，开始对话 →</div>';
+  input.focus();
+};
+
+// 情感分类
+const clsBtn = $('cls-btn'), clsResult = $('cls-result'), clsInput = $('cls-input');
+async function doClassify() {
+  const text = clsInput.value.trim();
+  if (!text) return;
+  clsBtn.disabled = true;
+  clsResult.textContent = '判断中…';
+  try {
+    const r = await fetch('/api/classify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    const j = await r.json();
+    clsResult.innerHTML =
+      '<span class="chip ' + j.label + '">' + j.label + '</span>' +
+      '<span class="raw">原始输出：' + (j.raw || '空') + '</span>';
+  } catch (e) {
+    clsResult.textContent = '请求失败：' + e.message;
+  } finally {
+    clsBtn.disabled = false;
+  }
+}
+clsBtn.onclick = doClassify;
+clsInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doClassify(); }
+});
+
+// 标签切换
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach((x) =>
+    x.classList.toggle('active', x.dataset.tab === name));
+  $('panel-chat').classList.toggle('active', name === 'chat');
+  $('panel-cls').classList.toggle('active', name === 'cls');
+}
+document.querySelectorAll('.tab').forEach((t) => { t.onclick = () => switchTab(t.dataset.tab); });
+if (location.hash === '#cls') switchTab('cls');
+
+input.focus();
+</script>
+</body>
+</html>
