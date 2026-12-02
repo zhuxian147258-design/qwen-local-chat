@@ -7,6 +7,7 @@
 ## 目录结构
 
 ```
+├── .git/
 ├── .gitignore
 ├── chat.py
 ├── classify.py
